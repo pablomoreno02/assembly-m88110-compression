@@ -1,5 +1,12 @@
 # Motorola 88110 Assembly Compressor
 
+> [!WARNING]
+> **Aviso de Integridad Académica**
+>
+> Este repositorio se publica estrictamente con fines **educativos y de demostración profesional**. Su objetivo es documentar las competencias adquiridas en programación a bajo nivel y arquitectura de computadores.
+>
+> Se advierte a los estudiantes actuales de la **ETSIINF (UPM)** que el uso de este código, total o parcial, en entregas académicas constituye una falta grave de plagio, sancionable según la normativa universitaria. El autor declina cualquier responsabilidad derivada del uso indebido de este material.
+
 ## Descripción
 Implementación de bajo nivel de un algoritmo de compresión y descompresión de datos (variante RLE - Run Length Encoding) para la arquitectura RISC **Motorola 88110**.
 
