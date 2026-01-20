@@ -1,0 +1,9 @@
+# Editor files
+.vscode/
+.idea/
+*.swp
+
+# Simulator output/logs
+*.log
+*.out
+*.dump

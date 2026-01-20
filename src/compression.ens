@@ -1,0 +1,1036 @@
+org		0x1000
+; ==============================================================================
+; PROYECTO: Compresor/Descompresor para Motorola 88110
+; AUTOR: Pablo Moreno Mateos
+; DESCRIPCIÓN: Implementación de bajo nivel de un algoritmo de compresión
+;              sin pérdida gestionando memoria dinámica
+;              y manipulación directa de registros.
+; ==============================================================================
+
+; ---------------------------------------------> Macros
+LEA:        MACRO (reg, ETIQ)
+            or      reg, r0, low(ETIQ)
+            or.u    reg, reg, high(ETIQ)
+            ENDMACRO
+
+PUSH:       MACRO (reg)
+            subu    r30, r30, 4
+            st      reg, r30, r0
+            ENDMACRO
+
+POP:        MACRO (reg)
+            ld      reg, r30, r0
+            addu    r30, r30, 4
+            ENDMACRO
+
+; ---------------------------------------------> Subrutinas
+
+; Longitud de una cadena
+LongCad:
+            ; Creo el marco de pila
+            PUSH    (r1)            ; Guardo la dir de retorno
+            PUSH    (r31)           ; Guardo el puntero de marco del llamante
+            addu    r31, r30, r0    ; Nuevo puntero de marco apunta a la cima de la pila
+
+            ; Leo parametro de la pila
+            ld      r10, r31, 8     ; r10 = dir de la cadena a medir
+
+            ; Bucle
+            xor     r11, r11, r11   ; r11 = contador de longitud inicializado a 0
+BucleLC:
+            ld.bu   r12, r10, r11   ; r12 = caracter actual
+            cmp     r2, r12, r0
+            bb1     eq, r2, FinLC   ; Si es 0 salto al final
+            addu    r11, r11, 1     ; Si no, incremento contador
+            br      BucleLC
+FinLC:
+            or      r29, r11, r0    ; Copio el contador r11 a r29 (retorno)
+
+            or      r30, r31, r0    ; Restauro puntero de pila SP
+            POP     (r31)
+            POP     (r1)
+            jmp     (r1)
+
+; Busqueda de un caracter
+BuscaCar:
+            ; Creo el marco de pila
+            PUSH	(r1)
+            PUSH	(r31)
+            addu	r31, r30, r0
+
+			; Cargo parametros de la pila
+			ld		r10, r31, 8		; r10 = C (el car que busco)
+			ld		r11, r31, 12	; r11 = ref (dir de la cadena)
+			ld		r12, r31, 16	; r12 = from (inicio)
+			ld		r13, r31, 20	; r13 = to (final)
+
+			; Bucle de busqueda que termina si i >= to. Inicialmente i = from
+BucleBC:
+			cmp		r2, r12, r13	; comparo i (r12) con to (r13)
+			bb1		hs, r2, FinBC	; salto al final si i >= to, no se ha encontrado
+
+			ld.bu	r14, r11, r12	; r14 = caracter actual
+			cmp		r2, r14, r10	; comparo el caracter leido con C (el qeu busco)
+			bb1		eq, r2, FinBC	; si son iguales salto al final, caracter encontrado
+
+			addu	r12, r12, 1		; no se cumple ninguna cond de salida, aumento i
+			br		BucleBC
+
+FinBC:
+			or		r29, r12, r0	; copio el resultado en r29
+			or		r30, r31, r0	; restauro SP (puntero pila)
+			POP		(r31)
+			POP		(r1)
+            jmp     (r1)
+
+; Coincidencia de cadenas
+CoincidenCad:
+			PUSH	(r1)
+			PUSH	(r31)
+			addu	r31, r30, r0
+
+			; Cargo los parametros de la subrutina
+			ld		r10, r31, 8		; r10 es la dir de la cadena1
+			ld		r11, r31, 12	; r11 es la dir de la cadena2
+
+			; Contador de coincidencias para el bucle de comparacion
+			xor		r12, r12, r12	; lo inicializo a cero
+
+BucleCC:
+			ld.bu	r13, r10, r12	; lee caracter cadena1, r13 = cadena1[i]
+			ld.bu	r14, r11, r12	; lee caracter cadena2, r14 = cadena2[i]
+
+			cmp		r2, r13, r14	; comparo si son distintos
+			bb1		ne, r2, FinCC	; si lo son, salta al final
+
+			cmp		r2, r13, r0		; compruebo si he llegado al finalde la cadena1
+			bb1		eq, r2, FinCC	; si es caracter nulo, salto al final sin contarlo
+
+			addu	r12, r12, 1		; incremento el contador de coincidencias
+			br		BucleCC
+
+FinCC:
+			or		r29, r12, r0	; r29 = i, num de caracteres que coinciden
+			or		r30, r31, r0
+			POP		(r31)
+			POP		(r1)
+            jmp     (r1)
+
+; Busqueda de la subcadena mas larga
+;; Grupo:    pablo.moreno.mateos - Wed Oct 22 13:42:50 CEST 2025
+
+BuscaMax:
+	PUSH (r1)
+	PUSH (r31)
+	or   r31, r30, 0
+	or   r28, r0, 0x3113
+	PUSH (r28)
+
+	ld   r10, r31, 8;  REF
+	ld   r11, r31, 12; MAX
+	ld   r12, r31, 16; Dir(JJ)
+
+	sub  r5, r0, 1		; guarda -1 en *JJ por si no se
+	st   r5, r12, 0		; encuentran coincidencias
+
+	addu r27, r0, r0  ; P
+	addu r28, r0, r0  ; L
+
+BucBM:
+	ld.bu r20, r10, r11	; C=REF(max)
+
+				; Reserva registros que
+				; necesita conservar
+	PUSH (r28) 	    	; L
+	PUSH (r11)	    	; MAX
+
+	     		    	; Parámetros de BuscaCar
+	PUSH (r27)	    	; P
+	PUSH (r10)	    	; REF
+	PUSH (r20)	   	; C
+	bsr  BuscaCar
+	POP  (r20)
+	POP  (r10)
+	POP  (r27)
+
+	POP  (r11)		; Recupera registros
+	POP  (r28)	        ; salvaguardados
+
+	cmp  r5, r29, r11	; nuevo P es >= MAX ??
+	bb1  hs, r5, finBM
+	addu r27, r29, r0	; P = nuevo P
+
+	addu r13, r10, r27	; *REF(P)
+	addu r14, r10, r11 	; *REF(max)
+
+	PUSH (r11)     		; Reserva registros que
+	PUSH (r10)		; necesita conservar
+	PUSH (r28)
+	PUSH (r27)
+
+	PUSH (r14)		; Parámetros de CoincidenCad
+	PUSH (r13)
+	bsr  CoincidenCad
+	POP  (r13)
+	POP  (r14)
+
+	POP  (r27)		; Recupera registros
+	POP  (r28)		; salvaguardados
+	POP  (r10)
+	POP  (r11)
+
+	cmp r5, r29, r28	; Comprueba si longitud > L
+	bb1 le, r5, contBM	; Si no lo es, continúa
+	cmp r5, r29, 255	; Comprueba si longitud > 255
+	bb1 le, r5, noLimBM	; Si no lo es, continúa
+	addu r29, r0, 255	; Si lo es, limita su valor a 255
+
+noLimBM:
+	addu r28, r29, r0	; actualiza L
+	ld   r12, r31, 16	; Dir(JJ)
+	st   r27, r12, r0	; actualiza P en *JJ
+	bb1 ge, r5, finBM	; Si coincidencia >= 255 termina
+contBM:
+	addu r27, r27, 1	; Pasa al siguiente carácter
+	cmp  r5, r27, r11	; Es P>=max ?
+	bb1  hs, r5, finBM
+
+	br   BucBM   		; Nueva búsqueda del primer carácter
+
+finBM:
+	addu r29, r28, r0	; asigna L al valor de retorno r29
+
+	or   r27, r0, 0xA11
+	POP  (r28)
+
+	or   r30, r31, 0
+	POP  (r31)
+	POP  (r1)
+	jmp  (r1)
+;; Grupo:    pablo.moreno.mateos
+
+; Compresion de texto
+Comprime:
+			PUSH	(r1)
+			PUSH	(r31)
+			or		r31, r30, r0
+
+			ld		r10, r31, 8			; r10 = dir TEXTO (origen)
+			ld		r11, r31, 12		; r11 = dir COMPRDO (destino)
+
+			; Uso de r16 a r25 var locales para mantener el estado durante la subrutina
+			PUSH	(r16)				; Puntero TEXTO
+			PUSH	(r17)				; Puntero PILA_ZONA3
+			PUSH	(r18)				; Contador de bits (de numBit)
+			PUSH	(r19)				; Longitud del texto original (L0)
+			PUSH	(r20)				; Base de PILA_ZONA3
+			PUSH	(r21)				; Base de mapa de bits
+			PUSH	(r22)				; M (cte = 1)
+			or		r23, r11, r0		; guardo el puntero a COMPRDO
+			PUSH	(r23)				; Puntero COMPRDO
+
+			; Calculo la longitud con LongCad
+			PUSH	(r10)				; Parametro TEXTO
+			bsr		LongCad
+			addu	r30, r30, 4
+			or		r19, r29, r0		; r19 = longitud original
+
+			; Reservo memoria en PILA_ZONA3
+			; Reservo L0 bytes alineados a multiplo de 4
+			addu	r25, r19, 3			; r25 = L0 + 3
+			clr		r25, r25, 2<0>		; redondeo a multiplo de 4
+			subu	r30, r30, r25		; reservo espacio en la pila
+			or		r20, r30, r0		; base de PILA_zONA3, apunta al principio de lo que he reservado
+
+			;Inicializo los indices para copiar primeros 8 bytes
+			or		r16, r0, 0
+			or		r25, r0, 8
+
+BucleImpl:
+			cmp		r2, r16, r25		; salto si ya se han copiado 8 o el texto es menor que 8
+			bb1		hs, r2, FinBucleImpl
+			cmp		r2, r16, r19		; salto si llego al final del texto
+			bb1		hs, r2, FinBucleImpl
+
+			ld.bu	r3, r10, r16
+			addu	r4, r20, r16
+			st.b	r3, r4, 0
+
+			addu	r16, r16, 1			; siguiente caracter
+			br		BucleImpl
+
+FinBucleImpl:
+			; inicializo las variables para la compresion
+			or		r17, r16, r0
+			or		r18, r0, 0
+			or		r22, r0, 1
+
+			; cabecera parcial
+			; bytes 0-1 longitud original
+			st.h	r19, r23, 0			; COMPRDO[0-1] = L0
+			st.b	r22, r23, 2			; COMPRDO[2] = 1 (M)
+
+			addu	r21, r23, 5			; r21 = inicio del mapa de bits
+
+BucleComprime:
+			cmp		r2, r16, r19
+			bb1		hs, r2, FinComprime	; Si r16 >= r19, salto a final
+
+			; Gestion del mapa de bits. Si numBit % 8 == 0, inicializo el siguiente
+			; byte del mapa a 0
+			and		r2, r18, 7			; r2 = numBit % 8
+			bb0		eq, r2, NoByteNuevo
+
+			; Calculo la direccion -> baseMapa + (numBit/8)
+			or		r3, r0, 8
+			divu	r4, r18, r2			; r4 = numBit / 8
+			addu	r5, r21, r4			; r5 = dir del nuevo byte
+			st.b	r0, r5, 0			; inicializar a 0
+
+NoByteNuevo:
+			; GUARDO LA BASE DE LA PILA TEMPORAL
+			PUSH	(r20)
+			PUSH	(r10)
+			; busqueda de coincidencia con buscamax
+			subu	r30, r30, 4			; reservo espacio para jj
+			or		r25, r30, r0		; r25 apunta a jj
+
+			PUSH	(r25)				; jj
+			PUSH	(r16)				; max
+			PUSH	(r10)				; ref
+
+			bsr BuscaMax
+
+			ld		r24, r30, 12
+			addu	r30, r30, 16
+
+			POP		(r10)
+			POP		(r20)
+
+			; si L < 4 no comprimir
+			cmp		r2, r29, 4
+			bb1		lt, r2, ModoLiteral
+
+			; si P == -1 no encontrado
+			cmp		r2, r24, -1
+			bb1		eq, r2, ModoLiteral
+
+			; modo comprimido
+			; marco 1 en el mapa de bits
+			PUSH	(r10)
+			PUSH	(r29)
+			PUSH	(r18)
+			PUSH	(r21)
+			bsr		PoneBitA1
+			addu	r30, r30, 8
+			POP		(r29)
+			POP		(r10)
+
+			; escribo P (16 bits) y L (8 bits) en pilaZona3
+			addu	r3, r20, r17		; r3 = dir actual de pilaZona3
+			st.b	r24, r3, 0			; guardar P (2 bytes)
+			extu	r4, r24, 26<8>		; extraigo el byte alto de P
+			st.b	r4, r3, 1			; byte alto de P
+			st.b	r29, r3, 2			; guardar L (1 byte)
+
+			;actualizo los contadores
+			addu	r17, r17, 3
+			addu	r16, r16, r29		; salto la coincidencia
+			addu	r18, r18, 1			; numBit++
+
+			br BucleComprime
+
+ModoLiteral:
+			ld.bu	r3, r10, r16		; leo caracter original
+			addu	r4, r20, r17		; escribo en pilaZona3, r4 = dir actual en pilaZona3
+			st.b	r3, r4, 0			; guardo caracter
+
+			; actualizo los contadores
+			addu	r17, r17, 1
+			addu	r16, r16, 1
+			addu	r18, r18, 1
+
+			br BucleComprime
+
+FinComprime:
+			; tam final del mapa de bits = (numBit + 7) / 8
+			addu	r2, r18, 7
+			or		r3, r0, 8
+			divu	r4, r2, r3			; r4 = tam del mapa en bytes
+
+			; calculo el desplazamiento a zona3 y lo escribo en cabecera
+			addu	r5, r4, 5
+
+			st.b	r5, r23, 3
+
+			rot		r6, r5, <8>
+			st.b	r6, r23, 4
+
+			addu	r6, r23, r5
+			or		r7, r0, 0
+
+BucleCopiaFin:
+			cmp		r2, r7, r17
+			bb1		hs, r2, FinCopia
+
+			ld.bu	r8, r20, r7
+			st.b	r8, r6, r7
+
+			addu	r7, r7, 1
+			br		BucleCopiaFin
+
+FinCopia:
+			; tam total comprimido = (cabecera + mapa) + tam_zona3 (r17)
+			addu	r29, r5, r17
+
+			add		r25, r19, 3
+			clr		r25, r25, 2<0>
+			addu	r30, r30, r25
+
+			POP		(r23)
+			POP		(r22)
+			POP		(r21)
+			POP		(r20)
+			POP		(r19)
+			POP		(r18)
+			POP		(r17)
+			POP		(r16)
+
+			or		r30, r31, r0
+			POP		(r31)
+			POP		(r1)
+            jmp     (r1)
+
+; Descompresion de texto
+Descomprime:
+			PUSH	(r1)
+			PUSH	(r31)
+			or		r31, r30, r0
+
+			ld		r10, r31, 8			; r10 = dir origen comprimido (COM)
+			ld		r11, r31, 12		; r11 = dir destino descomprimido (DESC)
+
+			; salvaguardas
+			PUSH	(r16)				; indice output, recprre DESC
+			PUSH	(r17)				; indice input, recorre Zona3 en COM
+			PUSH	(r18)				; numBit
+			PUSH	(r19)				; L0, longitud total esperada
+			PUSH	(r20)				; base Zona3 (COM)
+			PUSH	(r21)				; base mapa bits (COM)
+			PUSH	(r22)				; contadores
+			PUSH	(r23)				; base DESC (copia de r11 por seguridad)
+			PUSH	(r24)				; base COM (copia de r10)
+
+			or		r23, r11, r0
+			or		r24, r10, r0
+
+			; Lectura de cabecera
+			ld.bu	r19, r24, 0			; low
+			ld.bu	r2, r24, 1			; high
+			mulu	r2, r2, 256
+			addu	r19, r19, r2			; high * 256 + low (r19 = L0 completo)
+
+			ld.bu	r22, r24, 2			; r22 = M
+
+			ld.bu	r3, r24, 3
+			ld.bu	r4, r24, 4
+			mulu	r4, r4, 256
+			addu	r3, r3, r4			; r3 = offset total
+
+			;direcciones base
+			addu	r21, r24, 5			; r21 = base mapa bits (COM + 5)
+			addu	r20, r24, r3		; r20 = base Zona3 (COM + offset)
+
+			; copia implicita: copiar M * 8 bytes
+			mulu	r25, r22, 8			; r25 = limite implicito (M * 8)
+			or		r16, r0, 0
+			or		r17, r0, 0
+
+BucleDescImpl:
+			cmp		r2, r16, r25
+			bb1		hs, r2, FinDescImpl
+			cmp		r2, r16, r19
+			bb1		hs, r2, FinDescImpl
+
+			ld.bu	r3, r20, r17		; lee de zona3
+			st.b	r3, r23, r16		; escribir en DESC
+
+			addu	r16, r16, 1
+			addu	r17, r17, 1
+			br		BucleDescImpl
+
+FinDescImpl:
+			or		r18, r0, 0			; numBit = 0 para empezar a leer mapa
+
+BucleDesc:
+			cmp		r2, r16, r19		; verificar si se ha escrito todo el texto
+			bb1		hs, r2, FinDesc
+
+			; llamo a LeeBit, protegiendo registros
+			PUSH	(r18)				; numBit
+			PUSH	(r21)				; dir mapa de bits
+			bsr		LeeBit
+			addu	r30, r30, 8
+
+			cmp		r2, r29, 0			; r29 es 0 o 1
+			bb1		eq, r2, DescLiteral
+
+			; bit = 1
+			addu	r2, r20, r17		; dir actual en Zona3
+			ld.bu	r4, r2, 0			; P low
+			ld.bu	r5, r2, 1			; P high
+			mulu	r5, r5, 256
+			addu	r4, r4, r5			; r4 = P
+
+			ld.bu	r5, r2, 2			; r5 = L (leo un byte de zona3)
+
+			; copio L btes desde output - P
+			; origen de la copia: baseDESC + P
+			; r23 + r4
+			addu	r6, r23, r4
+			or		r7, r0, 0
+
+BucleCopiaRef:
+			cmp		r2, r7, r5
+			bb1		hs, r2, FinCopiaRef	; verificar si se han copiado L bytes
+
+			ld.bu	r8, r6, r7			; leer de historial
+			addu	r9, r23, r16		; dir destino
+			st.b	r8, r9, 0			; escribe
+
+			addu	r16, r16, 1			; avanzo indice
+			addu	r7, r7, 1			; contador
+			br BucleCopiaRef
+
+FinCopiaRef:
+			addu	r17, r17, 3			; avanza input Zona3, 3 bytes P P L
+			addu	r18, r18, 1			; incremento numBit
+			br		BucleDesc
+
+DescLiteral:
+			; bit = 0
+			ld.bu	r3, r20, r17		; leo 1 byte de Zona3
+			st.b	r3, r23, r16		; escribo en DESC
+
+			addu	r17, r17, 1			; input++
+			addu	r16, r16, 1			; output++
+			addu	r18, r18, 1			; numBit++
+			br BucleDesc
+
+FinDesc:
+			st.b	r0, r23, r16		; para escribir '\0'
+			or		r29, r19, r0		; retorna longitud L0
+
+			POP		(r24)
+			POP		(r23)
+			POP		(r22)
+			POP		(r21)
+			POP		(r20)
+			POP		(r19)
+			POP		(r18)
+			POP		(r17)
+			POP		(r16)
+
+			or		r30, r31, r0
+			POP		(r31)
+			POP		(r1)
+            jmp     (r1)
+
+; ---------------------------------------------> Subrutinas opcionales
+
+; Activacion de un unico bit
+PoneBitA1:
+			PUSH	(r1)
+			PUSH	(r31)
+			addu	r31, r30, r0
+
+			; Cargo los parametros
+			ld		r10, r31, 8
+			ld		r11, r31, 12		; r11 = numBit (el bit absoluto a activar)
+
+			; Para encontrar el byte
+			or		r12, r0, 8
+			divu	r13, r11, r12		; r13 = NumBit/8
+			addu	r10, r10, r13		; r10 es la direccion del byte que quiero modificar
+
+			; Para encontar el bit logico
+			or		r14, r0, 7
+			and		r12, r11, r14
+
+			sub		r12, r14, r12		; traduzco el bit fisico, r12 = 7 - (numBit%8)
+
+			; Leo el byte, pongo el bit a 1 y escrbo
+			ld.bu	r15, r10, 0			; r15 = leer el byte original de la mem
+
+			or		r14, r0, 32
+			or		r14, r14, r12
+
+			set		r15, r15, r14
+
+			st.b	r15, r10, 0			; guardo el byte modificado en memoria
+
+			or		r30, r31, r0
+			POP		(r31)
+			POP		(r1)
+            jmp     (r1)
+
+; Lectura de un unico bit
+LeeBit:
+			PUSH	(r1)
+			PUSH	(r31)
+			addu	r31, r30, r0
+
+			; Cargo parametros
+			ld		r10, r31, 8			; r10 = dirZonaCB
+			ld		r11, r31, 12		; r11 = numBit
+
+			; encuentro el byte
+			or		r12, r0, 8
+			divu	r13, r11, r12		; r13 = numBit / 8
+			addu	r10, r10, r13		; r10 = dir del byte a leer
+
+			; Encuentro el byte fisico
+			or		r14, r0, 7
+			and		r12, r11, r14		; r12 = numBit % 8 , indice logico
+			sub		r12, r14, r12		; r12 = 7 - (numBit % 8), indice fisico
+
+			; leer byte y extraer el bit
+			ld.bu	r15, r10, 0			; r15 = valor del bye
+
+			or		r14, r0, 32			; W5 = 1, ancho 1 bit -> 1<<5 = 32
+			or		r14, r14, r12		; O5 = r12, mi bit fisico
+			extu	r29, r15, r14		;r29 = el bit extraido, sera 1 o 0
+
+			or		r30, r31, r0
+			POP		(r31)
+			POP		(r1)
+            jmp     (r1)
+
+; Verificacion de compresion/descompresion
+Verifica:
+			PUSH	(r1)
+			PUSH	(r31)
+			or		r31, r30, r0
+
+			ld		r10, r31, 8		; r10 = texto
+			ld		r11, r31, 12		; r11 = Long1
+			ld		r12, r31, 16		; r12 = Long2
+
+			PUSH	(r16)				; PilaCom
+			PUSH	(r17)				; PilaDes
+			PUSH	(r18)				; L0
+			PUSH	(r19)				; tam PilaCom
+			PUSH	(r20)				; tam PilaDes
+			PUSH	(r21)				; dir texto original
+			PUSH	(r22)				; dir Long1
+			PUSH	(r23)				; dir Long2
+
+			or		r21, r10, r0
+			or		r22, r11, r0
+			or		r23, r12, r0
+
+			; calculo la long original L0
+			PUSH	(r21)
+			bsr		LongCad
+			addu	r30, r30, 4
+			or		r18, r29, r0		; r18 = L0
+
+			; calculo el tam de PilaCom
+			addu	r2, r18, 7
+			or		r3, r0, 8
+			divu	r4, r2, r3			; r3 = tam mapa
+			addu	r19, r4, 5
+			addu	r19, r19, r18		; r19 = tam total
+			addu	r19, r19, 3
+			clr		r19, r19, 2<0>		; r19 = tam PilaCom alineado
+
+			; calculo el tam de PilaDes
+			addu	r20, r18, 3
+			clr		r20, r20, 2<0>		; r20 = tam PilaDes alineado
+
+			subu	r30, r30, r19		; reservo PilaCom
+			or		r16, r30, r0		; r16 = base PilaCom
+
+			subu	r30, r30, r20		; resevo PilaDes
+			or		r17, r30, r0		; r17 ) base PilaDes
+
+			; Comprimir
+			PUSH	(r16)
+			PUSH	(r21)				; texto
+			bsr		Comprime
+			addu	r30, r30, 8
+
+			; Descomprimir
+			PUSH	(r17)
+			PUSH	(r16)
+			bsr		Descomprime			; r29 = longitud descomprimida
+			addu	r30, r30, 8
+
+			;guardo las longitudes
+			st		r18, r22, 0
+			st		r29, r23, 0
+
+			; Si no son iguales, Error -1
+			cmp		r2, r18, r29
+			bb1		ne, r2, ErrorLongitud
+
+			PUSH	(r17)
+			PUSH	(r21)
+			bsr		CoincidenCad		; r29 = num de coincidencias
+			addu	r30, r30, 8
+
+			; Si no son iguales, Error -2
+			cmp		r2, r29, r18
+			bb1		ne, r2, ErrorContenido
+
+			; Si lo son
+			or		r29, r0, 0			; devuelvo 0
+			br		FinVerifica
+
+ErrorLongitud:
+			subu	r29, r0, 1			; devuelvo -1
+			br		FinVerifica
+
+ErrorContenido:
+			subu	r29, r0, 2			; devuelvo -2
+			br		FinVerifica
+
+FinVerifica:
+			addu	r30, r30, r20		; libero PilaDes
+			addu	r30, r30, r19		; libero PilaCom
+
+			POP		(r23)
+			POP		(r22)
+			POP		(r21)
+			POP		(r20)
+			POP		(r19)
+			POP		(r18)
+			POP		(r17)
+			POP		(r16)
+
+			or		r30, r31, r0
+			POP		(r31)
+			POP		(r1)
+            jmp     (r1)
+
+; ---------------------------------------------> Pruebas
+
+            org 0x4000
+
+CadenaPrueba1:  data    "Prueba\0"
+CadenaVacia:    data    "\0"
+CadenaLarga:    data    "123456789 123456789 12\0"
+CadenaBusca1:	data	"*2345*78*0\0"
+CadenaNumerica:	data	0x40302010, 0x80706050, 0xA090
+CadenaCC1:		data	"1234567890\0"
+CadenaCC2:		data	"0123456789\0"
+CadenaCC3:		data	"12*3456789012*3456789012*3456789012 34567890123456789012*34567890\0"
+CadenaCC4:		data	"12*3456789012*3456789012*345678901*3456789012*3456789012*34567890\0"
+Bitmap1:		data	0x00
+BitmapLee:		data	0x54	; 0101 0100
+BitmapMulti:	data	0xFF, 0x00, 0xAA, 0x55
+TextoCaso10:	data	"0123456789\0"
+				data	0
+BufferCaso10:	res		100
+TextoCaso11:	data	"tres tristes tigres comen trigo en un trigal, el primer tigre que...\0"
+BufferCaso11:	res		200
+CMPR_C14:		data	0x07010014, 0x30000000, 0x34333231, 0x38373635
+				data	0x37383939, 0x33343536, 0x00303132
+BufferDes_C14:	res		100
+CMPR_C15:		data	0x0b010044, 0x10102400, 0x74004000, 0x20736572
+				data 	0x73697274, 0x04000274, 0x00016769, 0x6d6f6304
+				data	0x00046e65, 0x206f6704, 0x75206e65, 0x61060018
+				data	0x65202c6c, 0x7270206c, 0x72656d69, 0x2006000c
+				data	0x2e657571, 0x00002e2e
+BufferDes_C15:	res		200
+BufferDescomp:	res		200
+
+; ---------------------------------------------> Programas principales de prueba
+
+            org 0x3000
+
+; Prueba LongCad
+PPAL_LongCad:
+            LEA     (r30, 0x5000)           ; Inicializo la pila en dir alta de m emoria
+            LEA     (r10, CadenaPrueba1)    ; Cargo la dir del dato de prueba
+            PUSH    (r10)
+            bsr     LongCad
+            addu    r30, r30, 4             ; Limpio parametro de la pila
+            stop
+PPAL_LongCad_Vacia:
+            LEA     (r30, 0x5000)
+            LEA     (r10, CadenaVacia)
+            PUSH    (r10)
+            bsr     LongCad
+            addu    r30, r30, 4
+            stop
+PPAL_LongCad_Larga:
+            LEA     (r30, 0x5000)
+            LEA     (r10, CadenaLarga)
+            PUSH    (r10)
+            bsr     LongCad
+            addu    r30, r30, 4
+            stop
+PPAL_BuscaCar:
+			LEA		(r30, 0x5000)
+			or		r10, r0, 0x2A			; r10 = C (caracter '*')
+			LEA		(r11, CadenaBusca1)		; r11 = ref
+			or		r12, r0, 4				; r12 = from
+			or		r13, r0, 10				; r13 = to
+			PUSH	(r13)					; to
+			PUSH	(r12)					; from
+			PUSH	(r11)					; ref
+			PUSH	(r10)					; C
+			bsr		BuscaCar
+			addu	r30, r30, 16
+			stop
+PPAL_BuscaCar_NoEncontrado:
+			LEA		(r30, 0x5000)
+			or		r10, r0, 0x31			; caracter '1'
+			LEA		(r11, CadenaBusca1)
+			or		r12, r0, 4
+			or		r13, r0, 10
+			PUSH	(r13)
+			PUSH	(r12)
+			PUSH	(r11)
+			PUSH	(r10)
+			bsr		BuscaCar
+			addu	r30, r30, 16
+			stop
+PPAL_BuscaCarNum:
+			LEA		(r30, 0x5000)
+			or		r10, r0, 0xA0			; C = 0xA0
+			LEA		(r11, CadenaNumerica)
+			or		r12, r0, 4
+			or		r13, r0, 10
+			PUSH	(r13)
+			PUSH	(r12)
+			PUSH	(r11)
+			PUSH	(r10)
+			bsr		BuscaCar
+			addu	r30, r30, 16
+			stop
+PPAL_BuscaCarDesdeCero:
+			LEA		(r30, 0x5000)
+			or		r10, r0, 0x2A			; C = '*'
+			LEA		(r11, CadenaBusca1)
+			or		r12, r0, 0				; from = 0
+			or		r13, r0, 10				; to = 10
+			PUSH	(r13)
+			PUSH	(r12)
+			PUSH	(r11)
+			PUSH	(r10)
+			bsr		BuscaCar
+			addu	r30, r30, 16
+			stop
+PPAL_BuscaCarRangoVacio:
+			LEA		(r30, 0x5000)
+			or		r10, r0, 0x2A
+			LEA		(r11, CadenaBusca1)
+			or		r12, r0, 5
+			or		r13, r0, 5
+			PUSH	(r13)
+			PUSH	(r12)
+			PUSH	(r11)
+			PUSH	(r10)
+			bsr		BuscaCar
+			addu	r30, r30, 16
+			stop
+PPAL_CoincidenCadDiff:
+			LEA		(r30, 0x5000)
+			LEA		(r10, CadenaCC1)
+			LEA		(r11, CadenaCC2)
+			PUSH	(r11)
+			PUSH	(r10)
+			bsr		CoincidenCad
+			addu	r30, r30, 8
+			stop
+PPAL_CC_Parcial:
+			LEA		(r30, 0x5000)
+			LEA		(r10, CadenaCC3)
+			LEA		(r11, CadenaCC4)
+			PUSH	(r11)
+			PUSH	(r10)
+			bsr		CoincidenCad
+			addu	r30, r30, 8
+			stop
+PPAL_CC_Iguales:
+			LEA		(r30, 0x5000)
+			LEA		(r10, CadenaCC1)
+			LEA		(r11, CadenaCC1)
+			PUSH	(r11)
+			PUSH	(r10)
+			bsr		CoincidenCad
+			addu	r30, r30, 8
+			stop
+PPAL_CC_Vacia:
+			LEA		(r30, 0x5000)
+			LEA		(r10, CadenaCC1)
+			LEA		(r11, CadenaVacia)
+			PUSH	(r11)
+			PUSH	(r10)
+			bsr		CoincidenCad
+			addu	r30, r30, 8
+			stop
+PPAL_PBA1_Caso8:
+			LEA		(r30, 0x5000)
+			LEA		(r10, Bitmap1)
+			or		r11, r0, 3
+			PUSH	(r11)
+			PUSH	(r10)
+			bsr		PoneBitA1
+			addu	r30, r30, 8
+			stop
+PPAL_PBA1Caso9:
+			LEA		(r30, 0x5000)
+			LEA		(r10, Bitmap1)
+			or		r11, r0, 3
+			PUSH	(r11)
+			PUSH	(r10)
+			bsr		PoneBitA1
+			addu	r30, r30, 8
+			LEA		(r10, Bitmap1)
+			or		r11, r0, 5
+			PUSH	(r11)
+			PUSH	(r10)
+			bsr		PoneBitA1
+			addu	r30, r30, 8
+			stop
+PPAL_PBA1_Byte2:
+			LEA		(r30, 0x5000)
+			LEA		(r10, Bitmap1)
+			or		r11, r0, 9
+			PUSH	(r11)
+			PUSH	(r10)
+			bsr		PoneBitA1
+			addu	r30, r30, 8
+			stop
+PPAL_PBA1Bit0:
+			LEA		(r30, 0x5000)
+			LEA		(r10, Bitmap1)
+			st.b	r0, r10, 0
+			or		r11, r0, 0
+			PUSH 	(r11)
+			PUSH	(r10)
+			bsr		PoneBitA1
+			addu	r30, r30, 8
+			stop
+PPAL_PBA1Bit7:
+			LEA		(r30, 0x5000)
+			LEA		(r10, Bitmap1)
+			st.b	r0, r10, 0
+			or		r11, r0, 7
+			PUSH 	(r11)
+			PUSH	(r10)
+			bsr		PoneBitA1
+			addu	r30, r30, 8
+			stop
+PPAL_LeeBit_Caso12:
+			LEA		(r30, 0x5000)
+			LEA		(r10, BitmapLee)
+			; Primera prueba: leer bit 1
+			or		r11, r0, 1
+			PUSH	(r11)
+			PUSH	(r10)
+			bsr		LeeBit
+			addu	r30, r30, 8
+			or		r20, r29, r0	; r29 debe ser 1, lo muevo a r20 para guardarlo
+			; Segunda prueba: leer bit 0
+			or		r11, r0, 0
+			PUSH	(r11)
+			PUSH	(r10)
+			bsr		LeeBit
+			addu	r30, r30, 8
+			; aqui r29 debe ser 0
+			stop
+PPAL_LeeBit_Bit8:
+			LEA		(r30, 0x5000)
+			LEA		(r10, BitmapMulti)
+			or		r11, r0, 8
+			PUSH	(r11)
+			PUSH	(r10)
+			bsr		LeeBit
+			addu	r30, r30, 8
+			stop
+PPAL_LeeBitBit7_Lim:
+			LEA		(r30, 0x5000)
+			LEA		(r10, BitmapMulti)
+			or		r11, r0, 7
+			PUSH	(r11)
+			PUSH	(r10)
+			bsr		LeeBit
+			addu	r30, r30, 8
+			stop
+PPAL_Comprime_Caso10:
+			LEA		(r30, 0x5000)
+			LEA		(r10, TextoCaso10)
+			LEA		(r11, BufferCaso10)
+			PUSH	(r11)
+			PUSH	(r10)
+			bsr		Comprime
+			addu	r30, r30, 8
+			stop
+PPAL_ComprimeCaso11:
+			LEA		(r30, 0x5000)
+			LEA		(r10, TextoCaso11)
+			LEA		(r11, BufferCaso11)
+			PUSH	(r11)
+			PUSH	(r10)
+			bsr		Comprime
+			addu	r30, r30, 8
+			stop
+PPAL_Descomprime_Caso14:
+			LEA		(r30, 0x5000)
+			LEA		(r10, CMPR_C14)
+			LEA		(r11, BufferDes_C14)
+			PUSH	(r11)
+			PUSH	(r10)
+			bsr		Descomprime
+			addu	r30, r30, 8
+			stop
+PPAL_DSCMPR_Caso15:
+			LEA		(r30, 0x5000)
+			LEA		(r10, CMPR_C15)
+			LEA		(r11, BufferDes_C15)
+			PUSH	(r11)
+			PUSH	(r10)
+			bsr		Descomprime
+			addu	r30, r30, 8
+			stop
+PPAL_Integracion:
+			LEA		(r30, 0x5000)
+			LEA		(r10, TextoCaso11)
+			LEA		(r11, BufferCaso11)
+			PUSH	(r11)
+			PUSH	(r10)
+			bsr		Comprime
+			addu	r30, r30, 8
+			LEA		(r10, BufferCaso11)
+			LEA		(r11, BufferDescomp)
+			PUSH	(r11)
+			PUSH	(r10)
+			bsr		Descomprime
+			addu	r30, r30, 8
+			stop
+PPAL_Verifica_Caso16:
+			LEA		(r30, 0x5000)
+			LEA		(r10, TextoCaso10)
+			LEA		(r11, BufferCaso10)
+			addu	r12, r11, 4
+			PUSH	(r12)
+			PUSH	(r11)
+			PUSH	(r10)
+			bsr		Verifica
+			addu	r30, r30, 12
+			stop
+PPAL_VerificaCaso17:
+			LEA		(r30, 0x5000)
+			LEA		(r10, TextoCaso11)
+			LEA		(r11, BufferCaso10)
+			addu	r12, r11, 4
+			PUSH	(r12)
+			PUSH	(r11)
+			PUSH	(r10)
+			bsr		Verifica
+			addu	r30, r30, 12
+			stop
